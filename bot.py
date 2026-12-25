@@ -74,8 +74,8 @@ def parse_day(s):
 async def start(message: Message):
     DB.ensure_user(message.from_user.id, message.from_user.full_name, message.from_user.username or "")
     await message.answer(
-        "✨ <b>Добро пожаловать в MEDDIS SPA</b>\n\n"
-        "Подберите массаж и удобное время — мы бережно позаботимся о вашем отдыхе.\n\n"
+        "✨ <b>Добро пожаловать в MEDDIS</b>\n\n"
+        "Выберите массаж и удобное время. Если время свободно, запись подтверждается автоматически.\n\n"
         "Выберите действие:",
         reply_markup=main_kb()
     )
@@ -213,7 +213,8 @@ async def enter_phone(message: Message, state: FSMContext, bot: Bot):
         return await message.answer("Услуга не найдена. Начните запись заново.", reply_markup=main_kb())
     booking_id = DB.create_booking(
         message.from_user.id, service["id"], data["day"], data["time"],
-        data["client_name"], phone, service["duration"]
+        data["client_name"], phone, service["duration"],
+        OPEN_HOUR, CLOSE_HOUR, TIMEZONE
     )
     if not booking_id:
         await state.clear()
@@ -221,10 +222,11 @@ async def enter_phone(message: Message, state: FSMContext, bot: Bot):
     await state.clear()
     d = parse_day(data["day"]).strftime("%d.%m.%Y")
     await message.answer(
-        "✅ <b>Заявка на запись создана!</b>\n\n"
+        "✅ <b>Запись подтверждена!</b>\n\n"
         f"Услуга: {service['title']}\nДата: {d}\nВремя: {data['time']}\n"
+        f"Продолжительность: {service['duration']} мин\n"
         f"Стоимость: {money(service['price'])}\n\n"
-        "Администратор салона свяжется с вами для подтверждения.",
+        "Мы уже ждём вас в MEDDIS. Если планы изменятся, запись можно отменить в разделе «Мои записи».",
         reply_markup=main_kb()
     )
     if ADMIN_IDS:
@@ -232,7 +234,7 @@ async def enter_phone(message: Message, state: FSMContext, bot: Bot):
             try:
                 await bot.send_message(
                     admin_id,
-                    f"🔔 <b>Новая запись MEDDIS #{booking_id}</b>\n"
+                    f"✅ <b>Новая подтверждённая запись MEDDIS #{booking_id}</b>\n"
                     f"Клиент: {data['client_name']}\nТелефон: {phone}\n"
                     f"Услуга: {service['title']}\nДата: {d}, {data['time']}\n"
                     f"Telegram: <code>{message.from_user.id}</code>"
@@ -250,7 +252,8 @@ async def my_bookings(call: CallbackQuery):
         text = "📅 <b>Ваши записи</b>\n\n"
         buttons = []
         for r in rows:
-            text += f"#{r['id']} · {r['service_title']}\n{r['day']} в {r['time']} · {r['status']}\n\n"
+            status_label = "Подтверждена" if r["status"] == "active" else "Отменена"
+            text += f"#{r['id']} · {r['service_title']}\n{r['day']} в {r['time']} · {status_label}\n\n"
             if r["status"] == "active":
                 buttons.append([InlineKeyboardButton(text=f"Отменить запись #{r['id']}", callback_data=f"cancel:{r['id']}")])
     buttons.append([InlineKeyboardButton(text="Назад", callback_data="home")])
@@ -335,7 +338,7 @@ async def adm_bookings(call: CallbackQuery):
         text = "Записей пока нет."
     else:
         text = "📖 <b>Последние записи</b>\n\n" + "\n\n".join(
-            f"#{r['id']} · {r['client_name']} ({r['phone']})\n{r['service_title']}\n{r['day']} в {r['time']} · {r['status']}"
+            f"#{r['id']} · {r['client_name']} ({r['phone']})\n{r['service_title']}\n{r['day']} в {r['time']} · {'Подтверждена' if r['status'] == 'active' else 'Отменена'}"
             for r in rows[:30]
         )
     await call.message.edit_text(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=[
