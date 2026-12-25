@@ -42,23 +42,37 @@ class AddServiceFlow(StatesGroup):
     price = State()
     duration = State()
 
+class ScheduleFlow(StatesGroup):
+    opening = State()
+    closing = State()
+    step = State()
+
+class CertificateFlow(StatesGroup):
+    amount = State()
+    recipient = State()
+
 def is_admin(user_id: int) -> bool:
     return user_id in ADMIN_IDS
 
 def main_kb():
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="Записаться на массаж", callback_data="book")],
+        [InlineKeyboardButton(text="✦ Записаться на массаж", callback_data="book")],
         [InlineKeyboardButton(text="Услуги и цены", callback_data="services"),
          InlineKeyboardButton(text="Мои записи", callback_data="mybookings")],
-        [InlineKeyboardButton(text="Контакты и адрес", callback_data="contacts")],
+        [InlineKeyboardButton(text="Подарочный сертификат", callback_data="gift_info")],
+        [InlineKeyboardButton(text="Контакты MEDDIS", callback_data="contacts")],
     ])
 
 def admin_kb():
     return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="Календарь / выходные", callback_data="adm_calendar")],
+        [InlineKeyboardButton(text="Рабочие часы", callback_data="adm_hours"),
+         InlineKeyboardButton(text="Статистика", callback_data="adm_stats")],
+        [InlineKeyboardButton(text="Записи и посещения", callback_data="adm_bookings")],
         [InlineKeyboardButton(text="➕ Добавить услугу", callback_data="adm_add")],
-        [InlineKeyboardButton(text="Услуги", callback_data="adm_services"),
-         InlineKeyboardButton(text="Записи", callback_data="adm_bookings")],
-        [InlineKeyboardButton(text="Расписание", callback_data="adm_hours")],
+        [InlineKeyboardButton(text="🎁 Выпустить сертификат", callback_data="adm_cert")],
+        [InlineKeyboardButton(text="Сертификаты", callback_data="adm_certs")],
+        [InlineKeyboardButton(text="Услуги", callback_data="adm_services")],
     ])
 
 def money(value):
@@ -74,9 +88,10 @@ def parse_day(s):
 async def start(message: Message):
     DB.ensure_user(message.from_user.id, message.from_user.full_name, message.from_user.username or "")
     await message.answer(
-        "✨ <b>Добро пожаловать в MEDDIS</b>\n\n"
-        "Выберите массаж и удобное время. Если время свободно, запись подтверждается автоматически.\n\n"
-        "Выберите действие:",
+        "✦ <b>MEDDIS</b>\n<i>Искусство заботы о теле</i>\n\n"
+        "Персональный массаж. Внимание к каждой детали.\n"
+        "Выберите услугу и удобное время — свободные слоты подтверждаются автоматически.\n\n"
+        "──────────────\n<b>Ваше время для восстановления.</b>",
         reply_markup=main_kb()
     )
 
@@ -93,7 +108,7 @@ async def admin(message: Message):
 @dp.callback_query(F.data == "home")
 async def home(call: CallbackQuery, state: FSMContext):
     await state.clear()
-    await call.message.edit_text("Главное меню MEDDIS SPA ✨", reply_markup=main_kb())
+    await call.message.edit_text("✦ <b>MEDDIS</b>\n<i>Искусство заботы о теле</i>\n\n<b>Ваше время для восстановления.</b>", reply_markup=main_kb())
     await call.answer()
 
 @dp.callback_query(F.data == "services")
@@ -148,11 +163,22 @@ async def choose_service(call: CallbackQuery, state: FSMContext):
         return
     await state.update_data(service_id=sid)
     buttons = []
-    for i in range(14):
+    for i in range(21):
         d = local_now().date() + timedelta(days=i)
+        key = d.isoformat()
+        off = DB.is_day_off(key)
+        schedule = DB.schedule((OPEN_HOUR, CLOSE_HOUR, SLOT_MINUTES))
+        free = DB.available_slots(key, service["duration"], schedule["open"], schedule["close"], schedule["step"], TIMEZONE)
+        label = d.strftime("%a %d.%m") + (" · сегодня" if i == 0 else "")
+        if off:
+            label += " · выходной"
+        elif not free:
+            label += " · нет мест"
+        else:
+            label += f" · {len(free)} слотов"
         buttons.append([InlineKeyboardButton(
-            text=d.strftime("%d.%m.%Y") + (" · сегодня" if i == 0 else ""),
-            callback_data=f"day:{d.isoformat()}"
+            text=label,
+            callback_data=f"day:{key}" if free else "calendar_unavailable"
         )])
     buttons.append([InlineKeyboardButton(text="Отмена", callback_data="home")])
     await state.set_state(BookingFlow.day)
@@ -166,21 +192,32 @@ async def choose_day(call: CallbackQuery, state: FSMContext):
         return await call.answer("Выберите будущую дату.", show_alert=True)
     data = await state.get_data()
     service = DB.service(data["service_id"])
-    slots = DB.available_slots(d.isoformat(), service["duration"], OPEN_HOUR, CLOSE_HOUR, SLOT_MINUTES, TIMEZONE)
+    schedule = DB.schedule((OPEN_HOUR, CLOSE_HOUR, SLOT_MINUTES))
+    slots = DB.available_slots(d.isoformat(), service["duration"], schedule["open"], schedule["close"], schedule["step"], TIMEZONE)
     if not slots:
         return await call.answer("На эту дату свободного времени нет. Выберите другой день.", show_alert=True)
     buttons = [[InlineKeyboardButton(text=t, callback_data=f"time:{t}")] for t in slots]
     buttons.append([InlineKeyboardButton(text="Назад к датам", callback_data="back_days")])
     await state.update_data(day=d.isoformat())
     await state.set_state(BookingFlow.time)
-    await call.message.edit_text(f"Свободное время на {d.strftime('%d.%m.%Y')}:", reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
+    await call.message.edit_text(f"✦ <b>MEDDIS · {d.strftime('%d.%m.%Y')}</b>\n\nВыберите удобное время:", reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
     await call.answer()
+
+@dp.callback_query(F.data == "calendar_unavailable")
+async def calendar_unavailable(call: CallbackQuery):
+    await call.answer("На эту дату нет свободного времени.", show_alert=True)
 
 @dp.callback_query(F.data == "back_days")
 async def back_days(call: CallbackQuery, state: FSMContext):
-    buttons = [[InlineKeyboardButton(text=(local_now().date()+timedelta(days=i)).strftime("%d.%m.%Y"),
-                                      callback_data=f"day:{(local_now().date()+timedelta(days=i)).isoformat()}")
-                ] for i in range(14)]
+    data = await state.get_data()
+    service = DB.service(data["service_id"])
+    schedule = DB.schedule((OPEN_HOUR, CLOSE_HOUR, SLOT_MINUTES))
+    buttons = []
+    for i in range(21):
+        d = local_now().date() + timedelta(days=i)
+        free = DB.available_slots(d.isoformat(), service["duration"], schedule["open"], schedule["close"], schedule["step"], TIMEZONE)
+        label = d.strftime("%a %d.%m") + (" · выходной" if DB.is_day_off(d.isoformat()) else (f" · {len(free)} слотов" if free else " · нет мест"))
+        buttons.append([InlineKeyboardButton(text=label, callback_data=f"day:{d.isoformat()}" if free else "calendar_unavailable")])
     await state.set_state(BookingFlow.day)
     await call.message.edit_text("Выберите дату:", reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
     await call.answer()
@@ -214,7 +251,8 @@ async def enter_phone(message: Message, state: FSMContext, bot: Bot):
     booking_id = DB.create_booking(
         message.from_user.id, service["id"], data["day"], data["time"],
         data["client_name"], phone, service["duration"],
-        OPEN_HOUR, CLOSE_HOUR, TIMEZONE
+        (schedule := DB.schedule((OPEN_HOUR, CLOSE_HOUR, SLOT_MINUTES)))["open"],
+        schedule["close"], TIMEZONE
     )
     if not booking_id:
         await state.clear()
