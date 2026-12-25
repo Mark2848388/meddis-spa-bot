@@ -169,7 +169,7 @@ async def choose_service(call: CallbackQuery, state: FSMContext):
         off = DB.is_day_off(key)
         schedule = DB.schedule((OPEN_HOUR, CLOSE_HOUR, SLOT_MINUTES))
         free = DB.available_slots(key, service["duration"], schedule["open"], schedule["close"], schedule["step"], TIMEZONE)
-        label = d.strftime("%a %d.%m") + (" · сегодня" if i == 0 else "")
+        label = (["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"][d.weekday()] + d.strftime(" %d.%m")) + (" · сегодня" if i == 0 else "")
         if off:
             label += " · выходной"
         elif not free:
@@ -216,7 +216,7 @@ async def back_days(call: CallbackQuery, state: FSMContext):
     for i in range(21):
         d = local_now().date() + timedelta(days=i)
         free = DB.available_slots(d.isoformat(), service["duration"], schedule["open"], schedule["close"], schedule["step"], TIMEZONE)
-        label = d.strftime("%a %d.%m") + (" · выходной" if DB.is_day_off(d.isoformat()) else (f" · {len(free)} слотов" if free else " · нет мест"))
+        label = (["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"][d.weekday()] + d.strftime(" %d.%m")) + (" · выходной" if DB.is_day_off(d.isoformat()) else (f" · {len(free)} слотов" if free else " · нет мест"))
         buttons.append([InlineKeyboardButton(text=label, callback_data=f"day:{d.isoformat()}" if free else "calendar_unavailable")])
     await state.set_state(BookingFlow.day)
     await call.message.edit_text("Выберите дату:", reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
@@ -422,7 +422,7 @@ async def adm_calendar(call: CallbackQuery):
         off = DB.is_day_off(key)
         with DB.connect() as c:
             count = c.execute("SELECT COUNT(*) n FROM bookings WHERE day=? AND status='active'", (key,)).fetchone()["n"]
-        label = d.strftime("%a %d.%m") + (" · ВЫХОДНОЙ" if off else f" · записей: {count}")
+        label = (["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"][d.weekday()] + d.strftime(" %d.%m")) + (" · ВЫХОДНОЙ" if off else f" · записей: {count}")
         buttons.append([InlineKeyboardButton(text=label, callback_data=f"admday:{key}")])
     buttons.append([InlineKeyboardButton(text="Назад", callback_data="admin_back")])
     await call.message.edit_text(
