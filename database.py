@@ -149,6 +149,8 @@ class DB:
             return None
         with self.connect() as c:
             c.execute("BEGIN IMMEDIATE")
+            if c.execute("SELECT 1 FROM days_off WHERE day=?", (day,)).fetchone():
+                return None
             rows = c.execute("SELECT time,duration FROM bookings WHERE day=? AND status='active'", (day,)).fetchall()
             start = datetime.strptime(time, "%H:%M")
             a0, a1 = start.hour * 60 + start.minute, start.hour * 60 + start.minute + duration
