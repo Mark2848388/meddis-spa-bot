@@ -374,27 +374,30 @@ async def adm_bookings(call: CallbackQuery):
     rows = DB.all_bookings()
     if not rows:
         text = "Записей пока нет."
+        buttons = []
     else:
-        text = "📖 <b>Последние записи</b>\n\n" + "\n\n".join(
-            f"#{r['id']} · {r['client_name']} ({r['phone']})\n{r['service_title']}\n{r['day']} в {r['time']} · {'Подтверждена' if r['status'] == 'active' else 'Отменена'}"
-            for r in rows[:30]
-        )
-    await call.message.edit_text(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="Назад", callback_data="admin_back")]
-    ]))
+        text = "📖 <b>Последние записи</b>\n\n"
+        buttons = []
+        for r in rows[:30]:
+            status = {"active": "Подтверждена", "cancelled": "Отменена", "completed": "Завершена"} .get(r["status"], r["status"])
+            text += f"#{r['id']} · {r['client_name']} ({r['phone']})\n{r['service_title']}\n{r['day']} в {r['time']} · {status}\n\n"
+            if r["status"] == "active":
+                buttons.append([InlineKeyboardButton(text=f"Завершить #{r['id']}", callback_data=f"adm_done:{r['id']}")])
+            elif r["status"] == "completed" and not r["paid"]:
+                buttons.append([InlineKeyboardButton(text=f"Отметить оплату #{r['id']}", callback_data=f"adm_paid:{r['id']}")])
+    buttons.append([InlineKeyboardButton(text="Статистика", callback_data="adm_stats")])
+    buttons.append([InlineKeyboardButton(text="Назад", callback_data="admin_back")])
+    await call.message.edit_text(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
     await call.answer()
 
 @dp.callback_query(F.data == "adm_hours")
-async def adm_hours(call: CallbackQuery):
-    if not is_admin(call.from_user.id): return await call.answer("Нет доступа.", show_alert=True)
-    await call.message.edit_text(
-        f"⏰ <b>Текущее расписание</b>\nРабочее время: {OPEN_HOUR:02d}:00–{CLOSE_HOUR:02d}:00\n"
-        f"Шаг записи: {SLOT_MINUTES} минут\nЧасовой пояс: {TIMEZONE}\n\n"
-        "Чтобы изменить расписание, отредактируйте OPEN_HOUR, CLOSE_HOUR, SLOT_MINUTES и TIMEZONE в файле .env, затем перезапустите бота.",
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="Назад", callback_data="admin_back")]
-        ])
-    )
+async def adm_hours_legacy(call: CallbackQuery):
+    if not is_admin(call.from_user.id):
+        return await call.answer("Нет доступа.", show_alert=True)
+    await call.message.edit_text("Откройте настройки расписания.", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="Настройки расписания", callback_data="adm_hours")],
+        [InlineKeyboardButton(text="Назад", callback_data="admin_back")]
+    ]))
     await call.answer()
 
 @dp.callback_query(F.data == "admin_back")
@@ -667,7 +670,7 @@ async def reminder_loop(bot: Bot):
                     reminder_type = "24h"
                 elif 110 <= minutes_left <= 125:
                     reminder_type = "2h"
-                if not reminder_type:
+                if not reminder_type or DB.reminder_was_sent(row["id"], reminder_type):
                     continue
                 try:
                     await bot.send_message(
