@@ -55,6 +55,8 @@ class DB:
             columns = {row["name"] for row in c.execute("PRAGMA table_info(bookings)")}
             if "paid" not in columns:
                 c.execute("ALTER TABLE bookings ADD COLUMN paid INTEGER NOT NULL DEFAULT 0")
+            if "price" not in columns:
+                c.execute("ALTER TABLE bookings ADD COLUMN price REAL")
 
     def ensure_user(self, uid, name, username):
         with self.connect() as c:
@@ -151,6 +153,9 @@ class DB:
             c.execute("BEGIN IMMEDIATE")
             if c.execute("SELECT 1 FROM days_off WHERE day=?", (day,)).fetchone():
                 return None
+            service_row = c.execute("SELECT price,active FROM services WHERE id=?", (sid,)).fetchone()
+            if not service_row or not service_row["active"]:
+                return None
             rows = c.execute("SELECT time,duration FROM bookings WHERE day=? AND status='active'", (day,)).fetchall()
             start = datetime.strptime(time, "%H:%M")
             a0, a1 = start.hour * 60 + start.minute, start.hour * 60 + start.minute + duration
@@ -160,8 +165,8 @@ class DB:
                 if a0 < b1 and b0 < a1:
                     return None
             cur = c.execute(
-                "INSERT INTO bookings(user_id,service_id,day,time,client_name,phone,duration) VALUES(?,?,?,?,?,?,?)",
-                (uid, sid, day, time, name, phone, duration)
+                "INSERT INTO bookings(user_id,service_id,day,time,client_name,phone,duration,price) VALUES(?,?,?,?,?,?,?,?)",
+                (uid, sid, day, time, name, phone, duration, service_row["price"])
             )
             return cur.lastrowid
 
@@ -221,7 +226,7 @@ class DB:
             clients = c.execute("SELECT COUNT(DISTINCT user_id) n FROM bookings").fetchone()["n"]
             visits = c.execute("SELECT COUNT(*) n FROM bookings WHERE status='completed'").fetchone()["n"]
             active = c.execute("SELECT COUNT(*) n FROM bookings WHERE status='active'").fetchone()["n"]
-            revenue = c.execute("SELECT COALESCE(SUM(s.price),0) total FROM bookings b JOIN services s ON s.id=b.service_id WHERE b.status='completed' AND b.paid=1").fetchone()["total"]
+            revenue = c.execute("SELECT COALESCE(SUM(COALESCE(b.price,s.price)),0) total FROM bookings b JOIN services s ON s.id=b.service_id WHERE b.status='completed' AND b.paid=1").fetchone()["total"]
             return {"clients": clients, "visits": visits, "active": active, "revenue": revenue}
 
     def mark_completed(self, booking_id):
