@@ -403,12 +403,299 @@ async def admin_back(call: CallbackQuery):
     await call.message.edit_text("✨ <b>Панель управления MEDDIS</b>", reply_markup=admin_kb())
     await call.answer()
 
+
+@dp.callback_query(F.data == "gift_info")
+async def gift_info(call: CallbackQuery):
+    await call.message.edit_text(
+        "🎁 <b>Подарочный сертификат MEDDIS</b>\n\n"
+        "Подарите время для отдыха и восстановления. Электронные сертификаты выпускаются администратором, "
+        "имеют уникальный код и номинал. Чтобы оформить сертификат, свяжитесь с нами.",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="Контакты", callback_data="contacts")],
+            [InlineKeyboardButton(text="В главное меню", callback_data="home")]
+        ])
+    )
+    await call.answer()
+
+@dp.callback_query(F.data == "adm_calendar")
+async def adm_calendar(call: CallbackQuery):
+    if not is_admin(call.from_user.id):
+        return await call.answer("Нет доступа.", show_alert=True)
+    buttons = []
+    schedule = DB.schedule((OPEN_HOUR, CLOSE_HOUR, SLOT_MINUTES))
+    for i in range(28):
+        d = local_now().date() + timedelta(days=i)
+        key = d.isoformat()
+        off = DB.is_day_off(key)
+        with DB.connect() as c:
+            count = c.execute("SELECT COUNT(*) n FROM bookings WHERE day=? AND status='active'", (key,)).fetchone()["n"]
+        label = d.strftime("%a %d.%m") + (" · ВЫХОДНОЙ" if off else f" · записей: {count}")
+        buttons.append([InlineKeyboardButton(text=label, callback_data=f"admday:{key}")])
+    buttons.append([InlineKeyboardButton(text="Назад", callback_data="admin_back")])
+    await call.message.edit_text(
+        "📆 <b>Календарь MEDDIS</b>\nНажмите на дату, чтобы открыть или закрыть её для записи. "
+        "Даты с существующими записями нельзя закрыть, пока записи не перенесены или не отменены.",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons)
+    )
+    await call.answer()
+
+@dp.callback_query(F.data.startswith("admday:"))
+async def adm_toggle_day(call: CallbackQuery):
+    if not is_admin(call.from_user.id):
+        return await call.answer("Нет доступа.", show_alert=True)
+    day = call.data.split(":", 1)[1]
+    try:
+        selected = parse_day(day)
+        if selected < local_now().date():
+            return await call.answer("Нельзя менять прошедшие даты.", show_alert=True)
+    except ValueError:
+        return await call.answer("Некорректная дата.", show_alert=True)
+    if not DB.is_day_off(day):
+        with DB.connect() as c:
+            count = c.execute("SELECT COUNT(*) n FROM bookings WHERE day=? AND status='active'", (day,)).fetchone()["n"]
+        if count:
+            return await call.answer("На этот день уже есть записи. Сначала отмените или перенесите их.", show_alert=True)
+    closed = DB.toggle_day_off(day)
+    await call.answer("День закрыт для записи." if closed else "День снова открыт.")
+    await adm_calendar(call)
+
+@dp.callback_query(F.data == "adm_hours")
+async def adm_hours(call: CallbackQuery):
+    if not is_admin(call.from_user.id):
+        return await call.answer("Нет доступа.", show_alert=True)
+    schedule = DB.schedule((OPEN_HOUR, CLOSE_HOUR, SLOT_MINUTES))
+    await call.message.edit_text(
+        f"⏰ <b>Расписание MEDDIS</b>\nРабочее время: {schedule['open']:02d}:00–{schedule['close']:02d}:00\n"
+        f"Шаг между слотами: {schedule['step']} минут\nЧасовой пояс: {TIMEZONE}\n\n"
+        "Изменения сохраняются в базе и применяются сразу, без перезапуска.",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="Изменить начало", callback_data="schedule_open")],
+            [InlineKeyboardButton(text="Изменить окончание", callback_data="schedule_close")],
+            [InlineKeyboardButton(text="Изменить шаг", callback_data="schedule_step")],
+            [InlineKeyboardButton(text="Назад", callback_data="admin_back")]
+        ])
+    )
+    await call.answer()
+
+@dp.callback_query(F.data.in_({"schedule_open", "schedule_close", "schedule_step"}))
+async def schedule_prompt(call: CallbackQuery, state: FSMContext):
+    if not is_admin(call.from_user.id):
+        return await call.answer("Нет доступа.", show_alert=True)
+    target = {"schedule_open": ScheduleFlow.opening, "schedule_close": ScheduleFlow.closing, "schedule_step": ScheduleFlow.step}[call.data]
+    await state.set_state(target)
+    prompts = {
+        "schedule_open": "Введите час начала работы от 0 до 22 (например, 9):",
+        "schedule_close": "Введите час окончания работы от 1 до 23 (например, 20):",
+        "schedule_step": "Введите шаг записи в минутах: 15, 30 или 60:"
+    }
+    await call.message.answer(prompts[call.data])
+    await call.answer()
+
+@dp.message(ScheduleFlow.opening)
+async def schedule_set_open(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id):
+        await state.clear()
+        return
+    try:
+        value = int(message.text)
+        current = DB.schedule((OPEN_HOUR, CLOSE_HOUR, SLOT_MINUTES))
+        if not 0 <= value <= 22 or value >= current["close"]:
+            raise ValueError()
+    except (ValueError, TypeError):
+        return await message.answer("Некорректное значение. Начало должно быть от 0 до 22 и раньше окончания.")
+    DB.set_setting("open_hour", value)
+    await state.clear()
+    await message.answer(f"✅ Начало рабочего дня: {value:02d}:00", reply_markup=admin_kb())
+
+@dp.message(ScheduleFlow.closing)
+async def schedule_set_close(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id):
+        await state.clear()
+        return
+    try:
+        value = int(message.text)
+        current = DB.schedule((OPEN_HOUR, CLOSE_HOUR, SLOT_MINUTES))
+        if not 1 <= value <= 23 or value <= current["open"]:
+            raise ValueError()
+    except (ValueError, TypeError):
+        return await message.answer("Окончание должно быть от 1 до 23 и позже начала.")
+    DB.set_setting("close_hour", value)
+    await state.clear()
+    await message.answer(f"✅ Окончание рабочего дня: {value:02d}:00", reply_markup=admin_kb())
+
+@dp.message(ScheduleFlow.step)
+async def schedule_set_step(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id):
+        await state.clear()
+        return
+    try:
+        value = int(message.text)
+        if value not in (15, 30, 60):
+            raise ValueError()
+    except (ValueError, TypeError):
+        return await message.answer("Доступные значения: 15, 30 или 60 минут.")
+    DB.set_setting("slot_minutes", value)
+    await state.clear()
+    await message.answer(f"✅ Шаг записи: {value} минут", reply_markup=admin_kb())
+
+@dp.callback_query(F.data == "adm_stats")
+async def adm_stats(call: CallbackQuery):
+    if not is_admin(call.from_user.id):
+        return await call.answer("Нет доступа.", show_alert=True)
+    data = DB.stats()
+    await call.message.edit_text(
+        "📊 <b>Статистика MEDDIS</b>\n\n"
+        f"Клиенты: <b>{data['clients']}</b>\n"
+        f"Завершённые посещения: <b>{data['visits']}</b>\n"
+        f"Активные записи: <b>{data['active']}</b>\n"
+        f"Оплаченная выручка: <b>{money(data['revenue'])}</b>\n\n"
+        "<i>Выручка учитывает только посещения, которые администратор отметил как завершённые и оплаченные.</i>",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="Обновить", callback_data="adm_stats")],
+            [InlineKeyboardButton(text="Назад", callback_data="admin_back")]
+        ])
+    )
+    await call.answer()
+
+@dp.callback_query(F.data.startswith("adm_done:"))
+async def adm_done(call: CallbackQuery):
+    if not is_admin(call.from_user.id):
+        return await call.answer("Нет доступа.", show_alert=True)
+    bid = int(call.data.split(":")[1])
+    ok = DB.mark_completed(bid)
+    await call.answer("Посещение завершено." if ok else "Не удалось изменить запись.", show_alert=True)
+    await call.message.answer("Теперь можно отметить оплату:", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=f"Оплачено · запись #{bid}", callback_data=f"adm_paid:{bid}")],
+        [InlineKeyboardButton(text="К записям", callback_data="adm_bookings")]
+    ]))
+
+@dp.callback_query(F.data.startswith("adm_paid:"))
+async def adm_paid(call: CallbackQuery):
+    if not is_admin(call.from_user.id):
+        return await call.answer("Нет доступа.", show_alert=True)
+    bid = int(call.data.split(":")[1])
+    ok = DB.mark_paid(bid)
+    await call.answer("Оплата учтена в выручке." if ok else "Сначала отметьте посещение завершённым.", show_alert=True)
+    await adm_stats(call)
+
+@dp.callback_query(F.data == "adm_cert")
+async def adm_cert(call: CallbackQuery, state: FSMContext):
+    if not is_admin(call.from_user.id):
+        return await call.answer("Нет доступа.", show_alert=True)
+    await state.set_state(CertificateFlow.amount)
+    await call.message.answer("Введите номинал сертификата числом, например 50 или 100:")
+    await call.answer()
+
+@dp.message(CertificateFlow.amount)
+async def cert_amount(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id):
+        await state.clear()
+        return
+    try:
+        amount = float(message.text.replace(",", "."))
+        if not 5 <= amount <= 5000:
+            raise ValueError()
+    except (ValueError, TypeError, AttributeError):
+        return await message.answer("Укажите сумму от 5 до 5000.")
+    await state.update_data(cert_amount=amount)
+    await state.set_state(CertificateFlow.recipient)
+    await message.answer("Кому предназначен сертификат? Укажите имя получателя:")
+
+@dp.message(CertificateFlow.recipient)
+async def cert_recipient(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id):
+        await state.clear()
+        return
+    recipient = (message.text or "").strip()
+    if not 2 <= len(recipient) <= 80:
+        return await message.answer("Имя получателя должно содержать от 2 до 80 символов.")
+    data = await state.get_data()
+    cert = DB.create_certificate(data["cert_amount"], recipient)
+    await state.clear()
+    await message.answer(
+        "✦ <b>ЭЛЕКТРОННЫЙ СЕРТИФИКАТ MEDDIS</b>\n"
+        "━━━━━━━━━━━━━━━━━━\n"
+        f"Для: <b>{recipient}</b>\n"
+        f"Номинал: <b>{money(cert['amount'])}</b>\n"
+        f"Код: <code>{cert['code']}</code>\n"
+        "━━━━━━━━━━━━━━━━━━\n"
+        "Предъявите этот код администратору при оплате услуги. Сертификат одноразовый.",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="Скопировать код", callback_data=f"cert_copy_hint:{cert['id']}")],
+            [InlineKeyboardButton(text="В админ-панель", callback_data="admin_back")]
+        ])
+    )
+
+@dp.callback_query(F.data.startswith("cert_copy_hint:"))
+async def cert_copy_hint(call: CallbackQuery):
+    await call.answer("Нажмите и удерживайте код в сообщении выше, чтобы скопировать.", show_alert=True)
+
+@dp.callback_query(F.data == "adm_certs")
+async def adm_certs(call: CallbackQuery):
+    if not is_admin(call.from_user.id):
+        return await call.answer("Нет доступа.", show_alert=True)
+    rows = DB.certificates()
+    if not rows:
+        text = "Сертификаты ещё не выпускались."
+    else:
+        text = "🎁 <b>Сертификаты MEDDIS</b>\n\n" + "\n\n".join(
+            f"<b>{r['code']}</b> · {money(r['amount'])}\nДля: {r['recipient']} · {'Использован' if r['redeemed'] else 'Активен'}"
+            for r in rows
+        )
+    buttons = [[InlineKeyboardButton(text=f"Погасить {r['code']}", callback_data=f"cert_redeem:{r['code']}")]
+               for r in rows if not r["redeemed"]]
+    buttons.append([InlineKeyboardButton(text="Назад", callback_data="admin_back")])
+    await call.message.edit_text(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
+    await call.answer()
+
+@dp.callback_query(F.data.startswith("cert_redeem:"))
+async def cert_redeem(call: CallbackQuery):
+    if not is_admin(call.from_user.id):
+        return await call.answer("Нет доступа.", show_alert=True)
+    code = call.data.split(":", 1)[1]
+    ok = DB.redeem_certificate(code)
+    await call.answer("Сертификат отмечен использованным." if ok else "Код уже использован или не найден.", show_alert=True)
+    await adm_certs(call)
+
+async def reminder_loop(bot: Bot):
+    while True:
+        try:
+            now = local_now()
+            for row, minutes_left in DB.upcoming_for_reminders(now, 1450):
+                reminder_type = None
+                if 1430 <= minutes_left <= 1445:
+                    reminder_type = "24h"
+                elif 110 <= minutes_left <= 125:
+                    reminder_type = "2h"
+                if not reminder_type:
+                    continue
+                try:
+                    await bot.send_message(
+                        row["user_id"],
+                        "✦ <b>Напоминание MEDDIS</b>\n\n"
+                        f"Завтра/скоро у вас массаж: <b>{row['service_title']}</b>\n"
+                        f"Дата: {row['day']} в {row['time']}\n"
+                        f"Адрес: {os.getenv('SALON_ADDRESS', 'уточните у администратора')}\n\n"
+                        "Будем рады видеть вас!"
+                    )
+                    DB.mark_reminder_sent(row["id"], reminder_type)
+                except Exception:
+                    logging.exception("Could not send booking reminder")
+        except Exception:
+            logging.exception("Reminder scheduler failed")
+        await asyncio.sleep(300)
+
 async def main():
     if not TOKEN:
         raise RuntimeError("Укажите BOT_TOKEN в .env. Получить токен официально можно через @BotFather.")
     DB.init()
     bot = Bot(TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
-    await dp.start_polling(bot)
+    reminder_task = asyncio.create_task(reminder_loop(bot))
+    try:
+        await dp.start_polling(bot)
+    finally:
+        reminder_task.cancel()
+        await bot.session.close()
 
 if __name__ == "__main__":
     asyncio.run(main())
