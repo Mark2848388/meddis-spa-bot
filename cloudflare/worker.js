@@ -1,5 +1,3 @@
-// Cloudflare Worker source deployed as meddis-telegram.
-// This file is maintained separately from the legacy Python/aiogram bot.
 const APP="https://meddis-telegram.claudebote8.workers.dev/app";
 const J=(o,s=200)=>new Response(JSON.stringify(o),{status:s,headers:{"content-type":"application/json","cache-control":"no-store"}});
 async function tg(e,m,b){let r=await fetch("https://api.telegram.org/bot"+e.BOT_TOKEN+"/"+m,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(b)}),j=await r.json();if(!j.ok)throw Error(j.description);return j.result}
@@ -55,4 +53,4 @@ async function showServices(e,c,admin=false){let r=await e.DB.prepare("SELECT id
 async function showDays(e,c,sid){let s=await e.DB.prepare("SELECT * FROM services WHERE id=? AND active=1").bind(+sid).first();if(!s)return answer(e,c,"Услуга недоступна",true);let kb=[];for(let i=0;i<21;i++){let d=new Date();d.setDate(d.getDate()+i);let day=new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Berlin",year:"numeric",month:"2-digit",day:"2-digit"}).format(d),off=await e.DB.prepare("SELECT 1 FROM days_off WHERE day=?").bind(day).first(),free=off?[]:await slots(e,day,s.duration);let label=day
 
 --- TRUNCATED ---
-Response was ~10,055 tokens (limit: 6,000). Use more specific queries to reduce response size.
+Response was ~10,180 tokens (limit: 6,000). Use more specific queries to reduce response size.
