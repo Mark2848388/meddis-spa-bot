@@ -84,9 +84,12 @@ class MEDDISFeatureTests(unittest.TestCase):
         before_payment = self.db.stats()
         self.assertEqual(before_payment["visits"], 1)
         self.assertEqual(before_payment["revenue"], 0)
+        with self.db.connect() as c:
+            c.execute("UPDATE services SET price=120 WHERE id=?", (self.service_id,))
         self.db.mark_paid(booking_id)
         after_payment = self.db.stats()
         self.assertEqual(after_payment["clients"], 1)
+        # Revenue uses the price snapshot captured when the booking was made.
         self.assertEqual(after_payment["revenue"], 75)
 
     def test_reminder_log_prevents_duplicate_delivery(self):
