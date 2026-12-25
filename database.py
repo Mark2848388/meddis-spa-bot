@@ -203,6 +203,11 @@ class DB:
                     result.append((row, int(delta)))
             return result
 
+    def reminder_was_sent(self, booking_id, reminder_type):
+        with self.connect() as c:
+            return c.execute("SELECT 1 FROM reminder_log WHERE booking_id=? AND reminder_type=?",
+                             (booking_id, reminder_type)).fetchone() is not None
+
     def mark_reminder_sent(self, booking_id, reminder_type):
         with self.connect() as c:
             cur = c.execute("INSERT OR IGNORE INTO reminder_log(booking_id,reminder_type) VALUES(?,?)",
@@ -211,7 +216,7 @@ class DB:
 
     def stats(self):
         with self.connect() as c:
-            clients = c.execute("SELECT COUNT(*) n FROM users").fetchone()["n"]
+            clients = c.execute("SELECT COUNT(DISTINCT user_id) n FROM bookings").fetchone()["n"]
             visits = c.execute("SELECT COUNT(*) n FROM bookings WHERE status='completed'").fetchone()["n"]
             active = c.execute("SELECT COUNT(*) n FROM bookings WHERE status='active'").fetchone()["n"]
             revenue = c.execute("SELECT COALESCE(SUM(s.price),0) total FROM bookings b JOIN services s ON s.id=b.service_id WHERE b.status='completed' AND b.paid=1").fetchone()["total"]
