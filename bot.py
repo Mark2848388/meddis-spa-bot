@@ -572,10 +572,10 @@ async def adm_paid(call: CallbackQuery):
     await call.answer("Оплата учтена в выручке.", show_alert=True)
     data = DB.stats()
     await call.message.edit_text(
-        "📊 <b>Статистика MEDDIS</b>\\n\\n"
-        f"Клиенты: <b>{data['clients']}</b>\\n"
-        f"Завершённые посещения: <b>{data['visits']}</b>\\n"
-        f"Активные записи: <b>{data['active']}</b>\\n"
+        "📊 <b>Статистика MEDDIS</b>\n\n"
+        f"Клиенты: <b>{data['clients']}</b>\n"
+        f"Завершённые посещения: <b>{data['visits']}</b>\n"
+        f"Активные записи: <b>{data['active']}</b>\n"
         f"Оплаченная выручка: <b>{money(data['revenue'])}</b>",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="Записи", callback_data="adm_bookings")],
