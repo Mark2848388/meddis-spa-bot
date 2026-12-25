@@ -390,16 +390,6 @@ async def adm_bookings(call: CallbackQuery):
     await call.message.edit_text(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
     await call.answer()
 
-@dp.callback_query(F.data == "adm_hours")
-async def adm_hours_legacy(call: CallbackQuery):
-    if not is_admin(call.from_user.id):
-        return await call.answer("Нет доступа.", show_alert=True)
-    await call.message.edit_text("Откройте настройки расписания.", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="Настройки расписания", callback_data="adm_hours")],
-        [InlineKeyboardButton(text="Назад", callback_data="admin_back")]
-    ]))
-    await call.answer()
-
 @dp.callback_query(F.data == "admin_back")
 async def admin_back(call: CallbackQuery):
     if not is_admin(call.from_user.id): return await call.answer("Нет доступа.", show_alert=True)
