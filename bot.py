@@ -302,7 +302,8 @@ async def my_bookings(call: CallbackQuery):
 async def cancel_booking(call: CallbackQuery, bot: Bot):
     bid = int(call.data.split(":")[1])
     ok = DB.cancel_booking(bid, call.from_user.id)
-    await call.answer("Запись отменена." if ok else "Не удалось отменить запись.", show_alert=True)
+    if not ok:
+        return await call.answer("Не удалось отменить запись.", show_alert=True)
     if ok:
         for admin_id in ADMIN_IDS:
             try: await bot.send_message(admin_id, f"Отмена записи MEDDIS #{bid}.")
@@ -365,7 +366,6 @@ async def adm_services(call: CallbackQuery):
 async def toggle_service(call: CallbackQuery):
     if not is_admin(call.from_user.id): return await call.answer("Нет доступа.", show_alert=True)
     DB.toggle_service(int(call.data.split(":")[1]))
-    await call.answer("Статус изменён.")
     await adm_services(call)
 
 @dp.callback_query(F.data == "adm_bookings")
@@ -448,8 +448,7 @@ async def adm_toggle_day(call: CallbackQuery):
             count = c.execute("SELECT COUNT(*) n FROM bookings WHERE day=? AND status='active'", (day,)).fetchone()["n"]
         if count:
             return await call.answer("На этот день уже есть записи. Сначала отмените или перенесите их.", show_alert=True)
-    closed = DB.toggle_day_off(day)
-    await call.answer("День закрыт для записи." if closed else "День снова открыт.")
+    DB.toggle_day_off(day)
     await adm_calendar(call)
 
 @dp.callback_query(F.data == "adm_hours")
@@ -568,8 +567,21 @@ async def adm_paid(call: CallbackQuery):
         return await call.answer("Нет доступа.", show_alert=True)
     bid = int(call.data.split(":")[1])
     ok = DB.mark_paid(bid)
-    await call.answer("Оплата учтена в выручке." if ok else "Сначала отметьте посещение завершённым.", show_alert=True)
-    await adm_stats(call)
+    if not ok:
+        return await call.answer("Сначала отметьте посещение завершённым.", show_alert=True)
+    await call.answer("Оплата учтена в выручке.", show_alert=True)
+    data = DB.stats()
+    await call.message.edit_text(
+        "📊 <b>Статистика MEDDIS</b>\\n\\n"
+        f"Клиенты: <b>{data['clients']}</b>\\n"
+        f"Завершённые посещения: <b>{data['visits']}</b>\\n"
+        f"Активные записи: <b>{data['active']}</b>\\n"
+        f"Оплаченная выручка: <b>{money(data['revenue'])}</b>",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="Записи", callback_data="adm_bookings")],
+            [InlineKeyboardButton(text="Назад", callback_data="admin_back")]
+        ])
+    )
 
 @dp.callback_query(F.data == "adm_cert")
 async def adm_cert(call: CallbackQuery, state: FSMContext):
@@ -647,8 +659,13 @@ async def cert_redeem(call: CallbackQuery):
         return await call.answer("Нет доступа.", show_alert=True)
     code = call.data.split(":", 1)[1]
     ok = DB.redeem_certificate(code)
-    await call.answer("Сертификат отмечен использованным." if ok else "Код уже использован или не найден.", show_alert=True)
-    await adm_certs(call)
+    if not ok:
+        return await call.answer("Код уже использован или не найден.", show_alert=True)
+    await call.answer("Сертификат отмечен использованным.", show_alert=True)
+    await call.message.edit_text("Сертификат погашен.", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="К сертификатам", callback_data="adm_certs")],
+        [InlineKeyboardButton(text="Назад", callback_data="admin_back")]
+    ]))
 
 async def reminder_loop(bot: Bot):
     while True:
