@@ -86,7 +86,21 @@ class DB:
                 result.append(slot)
         return result
 
-    def create_booking(self, uid, sid, day, time, name, phone, duration):
+    def create_booking(self, uid, sid, day, time, name, phone, duration,
+                       open_hour=10, close_hour=20, timezone="Europe/Berlin"):
+        # Revalidate the selected slot inside the write transaction. This prevents
+        # stale buttons and simultaneous requests from creating overlapping bookings.
+        try:
+            tz = ZoneInfo(timezone)
+            selected_start = datetime.fromisoformat(f"{day}T{time}").replace(tzinfo=tz)
+            selected_end = selected_start + timedelta(minutes=duration)
+            now = datetime.now(tz)
+            opening = selected_start.replace(hour=open_hour, minute=0, second=0, microsecond=0)
+            closing = selected_start.replace(hour=close_hour, minute=0, second=0, microsecond=0)
+            if selected_start <= now or selected_start < opening or selected_end > closing:
+                return None
+        except (ValueError, TypeError):
+            return None
         with self.connect() as c:
             c.execute("BEGIN IMMEDIATE")
             rows = c.execute(
